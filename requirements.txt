@@ -1,0 +1,13 @@
+lifelines>=0.29
+pandas>=2.2
+numpy>=1.26
+scipy>=1.13
+statsmodels>=0.14
+matplotlib>=3.9
+seaborn>=0.13
+jupyter>=1.1
+ipykernel>=6.29
+finance-datareader>=0.9
+opendartreader>=0.7
+requests>=2.32
+tqdm>=4.66

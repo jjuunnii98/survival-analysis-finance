@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.backends.legacy:build"
+
+[project]
+name = "survival-analysis-finance"
+version = "0.1.0"
+description = "Survival analysis (Cox PH, AFT) applied to financial credit risk"
+requires-python = ">=3.11"
+dependencies = [
+    # Core survival analysis
+    "lifelines>=0.29",
+    # Data manipulation
+    "pandas>=2.2",
+    "numpy>=1.26",
+    # Statistical analysis
+    "scipy>=1.13",
+    "statsmodels>=0.14",
+    # Visualization
+    "matplotlib>=3.9",
+    "seaborn>=0.13",
+    # Notebook
+    "jupyter>=1.1",
+    "ipykernel>=6.29",
+    # Data download utilities
+    "yfinance>=0.2",
+    "requests>=2.32",
+    # Progress bars
+    "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2",
+    "ruff>=0.4",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
