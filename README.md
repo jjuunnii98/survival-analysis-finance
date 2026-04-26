@@ -17,7 +17,7 @@ This project applies event-history (survival) analysis to predict **corporate de
 |---------|--------|
 | Sample | 365 KRX firms (2000–2023), 43.3% event rate |
 | KOSPI vs. KOSDAQ delisting hazard | Log-rank p = 0.001 (significant) |
-| Primary predictor | `momentum_12m` HR = 0.496 (p < 0.001) |
+| Primary predictor | `momentum_12m` HR = 0.496 (p = 0.001) |
 | Secondary predictor | `price_volatility` HR = 1.827 (p = 0.004) |
 | Size effect | `log_total_assets` HR = 0.857 (p = 0.012) |
 | Best model | Weibull AFT with ancillary scale (AIC = 1620.6) |
