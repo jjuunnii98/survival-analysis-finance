@@ -194,6 +194,17 @@ data/processed/
 figures/
 !figures/.gitkeep
 
+# macOS
+.DS_Store
+
+# Claude Code session data
+.claude/
+
+# Generated build artifacts (source is the .ipynb)
+notebooks/*.html
+notebooks/*.pdf
+docs_cache/
+
 # Ruff stuff:
 .ruff_cache/
 
