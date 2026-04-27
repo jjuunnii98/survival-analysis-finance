@@ -5,6 +5,9 @@
 **Author**: 송준영 (Junyeong Song), Yonsei University  
 **Working Paper** — April 2026
 
+[![SSRN](https://img.shields.io/badge/SSRN-Working%20Paper-blue)](https://papers.ssrn.com/abstract=6656258)  
+**Paper**: https://papers.ssrn.com/abstract=6656258
+
 ---
 
 ## Overview
