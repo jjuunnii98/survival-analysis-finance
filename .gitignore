@@ -189,8 +189,7 @@ cython_debug/
 # .vscode/
 
 # Project-specific
-data/raw/
-data/processed/
+data/
 figures/
 !figures/.gitkeep
 
