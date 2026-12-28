@@ -5,13 +5,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.data.build_cohort import classify, parse_xbrl, price_features
+from src.data.build_cohort import cause_of, classify, parse_xbrl, price_features, terminal_halt
 
 
 @pytest.mark.parametrize("reason, cause", [
     ("피흡수합병", "other"),
     ("지주회사(최대주주등)의 완전자회사화 등", "other"),
     ("상장폐지 신청('23.06.28)", "other"),
+    ("상장폐지신청('17.02.07)", "other"),
+    ("신청에 의한 상장폐지", "other"),
     ("해산 사유 발생", "other"),
     ("해산사유 발생(파산선고)", "distress"),
     ("감사의견 거절(감사범위 제한)", "distress"),
@@ -58,3 +60,18 @@ def test_parse_xbrl_prefers_current_consolidated():
         z.writestr("r.xbrl", xml)
     got = parse_xbrl(buf.getvalue())
     assert got == {"fs_div": "CFS", "period_end": "2019-12-31", "assets": 2.0}
+
+
+def test_bankruptcy_recorded_as_dissolution_is_distress():
+    assert cause_of("117930", "해산 사유 발생") == "distress"
+
+
+@pytest.mark.parametrize("volume, start", [
+    ([1] * 20 + [0] * 30 + [1] * 7, 20),  # halt, then liquidation trading
+    ([1] * 20 + [0] * 30, 20),            # halt until delisting
+    ([1] * 50, 49),                       # never halted
+    ([1] * 5 + [0] * 5 + [1] * 30 + [0] * 9 + [1] * 7, 40),  # earlier halt ignored
+])
+def test_terminal_halt(volume, start):
+    p = _prices(np.full(len(volume), 100.0), volume)
+    assert terminal_halt(p) == p["Date"].iloc[start]
