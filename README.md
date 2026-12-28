@@ -68,7 +68,7 @@ The panel itself is not distributed. To build it, register for a free API key at
 git clone https://github.com/jjuunnii98/survival-analysis-finance.git
 cd survival-analysis-finance
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt pyarrow
+pip install -r requirements.txt
 
 for step in universe prices financials originals halts followup assemble; do
     python -m src.data.build_cohort $step
