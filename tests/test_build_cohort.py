@@ -1,0 +1,60 @@
+import io
+import zipfile
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.data.build_cohort import classify, parse_xbrl, price_features
+
+
+@pytest.mark.parametrize("reason, cause", [
+    ("피흡수합병", "other"),
+    ("지주회사(최대주주등)의 완전자회사화 등", "other"),
+    ("상장폐지 신청('23.06.28)", "other"),
+    ("해산 사유 발생", "other"),
+    ("해산사유 발생(파산선고)", "distress"),
+    ("감사의견 거절(감사범위 제한)", "distress"),
+    (None, ""),
+])
+def test_classify(reason, cause):
+    assert classify(reason) == cause
+
+
+def _prices(close, volume):
+    dates = pd.bdate_range(end="2020-12-30", periods=len(close))
+    return pd.DataFrame({"Date": dates, "Close": close, "Volume": volume})
+
+
+def test_momentum_uses_252_trading_day_return():
+    f = price_features(_prices(np.r_[[999.0] * 10, np.linspace(100, 150, 253)], 1))
+    assert f["price_days"] == 253
+    assert f["momentum_12m"] == pytest.approx(0.5)
+    assert f["halted"] == 0
+
+
+def test_long_halt_has_no_volatility():
+    f = price_features(_prices(np.full(253, 100.0), 0))
+    assert np.isnan(f["price_volatility"])
+    assert f["halted"] == 1 and f["halt_share"] == 1
+
+
+def test_parse_xbrl_prefers_current_consolidated():
+    def ctx(i, member, day):
+        return (f'<x:context id="{i}"><x:entity><x:segment><d:explicitMember dimension='
+                f'"ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:{member}'
+                f'</d:explicitMember></x:segment></x:entity><x:period><x:instant>{day}'
+                f'</x:instant></x:period></x:context>')
+    xml = ('<x:xbrl xmlns:x="http://www.xbrl.org/2003/instance" '
+           'xmlns:d="http://xbrl.org/2006/xbrldi" '
+           'xmlns:i="http://xbrl.ifrs.org/taxonomy/ifrs-full">'
+           + ctx("a", "ConsolidatedMember", "2019-12-31")
+           + ctx("b", "ConsolidatedMember", "2018-12-31")
+           + ctx("c", "SeparateMember", "2019-12-31")
+           + '<i:Assets contextRef="b">1</i:Assets><i:Assets contextRef="a">2</i:Assets>'
+             '<i:Assets contextRef="c">3</i:Assets></x:xbrl>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("r.xbrl", xml)
+    got = parse_xbrl(buf.getvalue())
+    assert got == {"fs_div": "CFS", "period_end": "2019-12-31", "assets": 2.0}
