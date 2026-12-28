@@ -6,6 +6,7 @@ Stages (cached under data/raw/panel/; `prices` and `financials` can run in paral
     python -m src.data.build_cohort financials   # needs DART_API_KEY
     python -m src.data.build_cohort originals    # needs DART_API_KEY; after financials
     python -m src.data.build_cohort halts        # after universe
+    python -m src.data.build_cohort followup     # prices after the last landmark
     python -m src.data.build_cohort assemble     # writes data/processed/krx_panel.parquet
 
 Each firm-year uses only information available on its landmark date (31 December of
@@ -13,9 +14,11 @@ year Y): prices up to that date and the annual report for fiscal year Y-1 as fil
 then. It is followed for the next calendar year, so each delisting in 2017-2023 is
 counted once.
 
-Two outcomes are recorded. `event_distress` is the delisting itself. Because distressed
+Three outcomes are recorded. `event_distress` is the delisting itself. Because distressed
 firms are usually suspended for a year or more first, `event_halt` marks the start of
 the suspension that ended in a distress delisting (known up to the collection date).
+`event_long_halt` marks the start of any suspension of 60 or more trading days, whatever
+followed, so it does not depend on knowing which firms were later delisted.
 """
 from __future__ import annotations
 
@@ -26,18 +29,19 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import requests
 
-from src.data.build_dataset import PROC_DIR, RAW_DIR, _dart_key
+from src.data.build_dataset import PROC_DIR, RAW_DIR, _dart_key, _load_dart_corp_list
 
 YEARS = range(2016, 2023)
 PRICE_START, PRICE_END = "2015-12-01", f"{YEARS[-1]}-12-31"
 CACHE = RAW_DIR / "panel"
 WORKERS = 6
+FOLLOWUP_PRICE_END = "2024-06-30"  # lets suspensions that begin in 2023 reach 60 days
+LONG_HALT = 60
 N_PRICES = 253  # closes needed for a 252-trading-day return
 
 
@@ -66,13 +70,14 @@ def universe() -> None:
     print(f"universe: {len(now)} current + {len(gone)} delisted after {YEARS[0]}")
 
 
-def _price(symbol: str, end: str = PRICE_END) -> tuple[str, pd.DataFrame | None, str]:
+def _price(symbol: str, end: str = PRICE_END,
+           start: str = PRICE_START) -> tuple[str, pd.DataFrame | None, str]:
     import FinanceDataReader as fdr
 
     err = ""
     for attempt in range(3):
         try:
-            p = fdr.DataReader(symbol, PRICE_START, end)
+            p = fdr.DataReader(symbol, start, end)
             return symbol, p[["Close", "Volume"]], ""
         except Exception as exc:  # recorded, not hidden
             err = type(exc).__name__
@@ -126,6 +131,28 @@ def halts() -> None:
     print(f"halts: {len(rows)} of {len(u)} distress delistings")
 
 
+def followup() -> None:
+    symbols = pd.read_parquet(CACHE / "prices.parquet", columns=["Symbol"])["Symbol"].unique()
+    start, end = f"{YEARS[-1] + 1}-01-01", FOLLOWUP_PRICE_END
+    with ThreadPoolExecutor(WORKERS) as pool:
+        got = list(pool.map(lambda s: _price(s, end, start), symbols))
+    ok = [p.rename_axis("Date").reset_index().assign(Symbol=s)
+          for s, p, _ in got if p is not None and len(p)]
+    pd.concat(ok, ignore_index=True).to_parquet(CACHE / "followup.parquet", index=False)
+    print(f"followup: {len(ok)} of {len(symbols)} symbols; "
+          f"errors {sum(bool(e) for _, _, e in got)}")
+
+
+def long_halts(px: pd.DataFrame, days: int = LONG_HALT) -> pd.DataFrame:
+    """Start dates of runs of at least `days` consecutive days without trading."""
+    px = px.sort_values(["Symbol", "Date"])
+    still = px["Volume"] == 0
+    run = ((still != still.shift()) | (px["Symbol"] != px["Symbol"].shift())).cumsum()
+    g = px[still].groupby(run[still])
+    runs = g.agg(Symbol=("Symbol", "first"), start=("Date", "first"), n=("Date", "size"))
+    return runs[runs["n"] >= days].reset_index(drop=True)
+
+
 def _fin_batch(args: tuple[str, int, list[str]]) -> tuple[str, list[dict]]:
     key, fiscal_year, codes = args
     r = _get("fnlttMultiAcnt.json", {"crtfc_key": key, "corp_code": ",".join(codes),
@@ -138,10 +165,10 @@ def _fin_batch(args: tuple[str, int, list[str]]) -> tuple[str, list[dict]]:
 
 def financials() -> None:
     uni = pd.read_parquet(CACHE / "universe.parquet")
-    corps = pd.read_parquet(RAW_DIR / "dart_corp_codes.parquet")
+    key = _dart_key()
+    corps = _load_dart_corp_list(key)  # downloaded once, then cached
     corps = corps[corps["stock_code"].isin(uni["Symbol"])]
     codes = sorted(corps["corp_code"].unique())
-    key = _dart_key()
     batches = [(key, y - 1, codes[i:i + 100]) for y in YEARS for i in range(0, len(codes), 100)]
     with ThreadPoolExecutor(4) as pool:
         got = list(pool.map(_fin_batch, batches))
@@ -208,7 +235,8 @@ def _original(args: tuple[str, str, int]) -> dict:
     key, corp, fiscal_year = args
     out = {"corp_code": corp, "fiscal_year": fiscal_year, "status": "no filing"}
     r = _get("list.json", {"crtfc_key": key, "corp_code": corp, "bgn_de": f"{fiscal_year}0401",
-                           "end_de": f"{landmark(fiscal_year + 1):%Y%m%d}", "pblntf_detail_ty": "A001",
+                           "end_de": f"{landmark(fiscal_year + 1):%Y%m%d}",
+                           "pblntf_detail_ty": "A001",
                            "last_reprt_at": "N", "page_count": 100})
     body = {"status": "request failed"} if r is None else r.json()
     if body["status"] not in ("000", "013"):  # 013 = no data; anything else is an error
@@ -294,7 +322,8 @@ def classify(reason: str | None) -> str:
         return ""
     if "파산" in reason:
         return "distress"
-    return "other" if re.search(r"합병|자회사|상장폐지\s?신청|신청에 의한|해산", reason) else "distress"
+    other = re.search(r"합병|자회사|상장폐지\s?신청|신청에 의한|해산", reason)
+    return "other" if other else "distress"
 
 
 def cause_of(symbol: str, reason: str | None) -> str:
@@ -308,7 +337,8 @@ def price_features(p: pd.DataFrame) -> pd.Series:
     return pd.Series({
         "price_days": len(p),
         "price_volatility": r.std() * np.sqrt(252) if len(r) >= 60 else np.nan,
-        "momentum_12m": p["Close"].iloc[-1] / p["Close"].iloc[0] - 1 if len(p) == N_PRICES else np.nan,
+        "momentum_12m": (p["Close"].iloc[-1] / p["Close"].iloc[0] - 1
+                         if len(p) == N_PRICES else np.nan),
         "halt_share": (p["Volume"] == 0).mean(),
         "halted": int((p["Volume"].tail(5) == 0).all()),
     })
@@ -352,7 +382,8 @@ def point_in_time_financials() -> pd.DataFrame:
     }).reset_index().set_index(["stock_code", "fiscal_year"])
 
 
-def cohort(year: int, u: pd.DataFrame, px: pd.DataFrame, fin: pd.DataFrame) -> pd.DataFrame:
+def cohort(year: int, u: pd.DataFrame, px: pd.DataFrame, fin: pd.DataFrame,
+           runs: pd.DataFrame) -> pd.DataFrame:
     """Firms listed on 31 December of `year`, followed for one year."""
     mark, end = landmark(year), landmark(year + 1)
     px = px[(px["Date"] <= mark) & (px["Date"] > mark - pd.Timedelta(days=400))]
@@ -379,6 +410,11 @@ def cohort(year: int, u: pd.DataFrame, px: pd.DataFrame, fin: pd.DataFrame) -> p
     d["event_halt"] = ((start > mark) & (start <= end)).astype(int)
     d["halt_duration_months"] = np.where(
         d["event_halt"] == 1, (start - mark).dt.days / 30.44, d["duration_months"])
+    first = runs[(runs["start"] > mark) & (runs["start"] <= end)].groupby("Symbol")["start"].min()
+    first = first.reindex(d.index)
+    d["event_long_halt"] = first.notna().astype(int)
+    d["long_halt_duration_months"] = np.where(
+        first.notna(), (first - mark).dt.days / 30.44, d["duration_months"])
     d["seasoned"] = d["price_days"] == N_PRICES
     d["has_financials"] = d["debt_ratio"].notna()
     return d.rename_axis("stock_code").reset_index().assign(landmark=year)
@@ -399,23 +435,27 @@ def assemble() -> None:
     u = u[common & ~spac & ~fund]
     u = u.merge(pd.read_parquet(CACHE / "halts.parquet"), on="Symbol", how="left")
     fin = point_in_time_financials()
-    d = pd.concat([cohort(y, u, px, fin) for y in YEARS], ignore_index=True)
+    after = pd.read_parquet(CACHE / "followup.parquet")
+    runs = long_halts(pd.concat([px, after], ignore_index=True))
+    d = pd.concat([cohort(y, u, px, fin, runs) for y in YEARS], ignore_index=True)
     d = d.rename(columns={"Name": "corp_name", "Industry": "industry", "Reason": "krx_reason",
                           "DelistingDate": "delisting_date"})
     d = d.drop(columns=["Market", "ToSymbol", "ToName", "ListingDate"])
     PROC_DIR.mkdir(parents=True, exist_ok=True)
     d.to_parquet(PROC_DIR / "krx_panel.parquet", index=False)
     use = d[d["seasoned"] & d["has_financials"]]
+    active = use[use["halted"] == 0].groupby("landmark")
     print(pd.DataFrame({
         "listed": d.groupby("landmark").size(), "usable": use.groupby("landmark").size(),
         "delisted": use.groupby("landmark")["event"].sum(),
         "distress": use.groupby("landmark")["event_distress"].sum(),
-        "distress, trading": use[use["halted"] == 0].groupby("landmark")["event_distress"].sum(),
-        "halt onset, trading": use[use["halted"] == 0].groupby("landmark")["event_halt"].sum(),
+        "distress, trading": active["event_distress"].sum(),
+        "halt onset, trading": active["event_halt"].sum(),
+        "60-day halt, trading": active["event_long_halt"].sum(),
     }).to_string())
 
 
 if __name__ == "__main__":
     CACHE.mkdir(parents=True, exist_ok=True)
-    {"universe": universe, "prices": prices, "financials": financials,
-     "originals": originals, "halts": halts, "assemble": assemble}[sys.argv[1]]()
+    stages = (universe, prices, financials, originals, halts, followup, assemble)
+    {f.__name__: f for f in stages}[sys.argv[1]]()

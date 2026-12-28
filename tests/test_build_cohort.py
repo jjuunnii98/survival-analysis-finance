@@ -5,7 +5,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.data.build_cohort import cause_of, classify, parse_xbrl, price_features, terminal_halt
+from src.data.build_cohort import (
+    cause_of,
+    classify,
+    long_halts,
+    parse_xbrl,
+    price_features,
+    terminal_halt,
+)
 
 
 @pytest.mark.parametrize("reason, cause", [
@@ -75,3 +82,12 @@ def test_bankruptcy_recorded_as_dissolution_is_distress():
 def test_terminal_halt(volume, start):
     p = _prices(np.full(len(volume), 100.0), volume)
     assert terminal_halt(p) == p["Date"].iloc[start]
+
+
+def test_long_halts_do_not_run_across_firms():
+    a = _prices(np.full(60, 1.0), [1] * 20 + [0] * 40).assign(Symbol="A")
+    b = _prices(np.full(60, 1.0), [0] * 40 + [1] * 20).assign(Symbol="B")
+    assert long_halts(pd.concat([a, b]), days=60).empty
+    got = long_halts(pd.concat([a, b]), days=40)
+    assert got["Symbol"].tolist() == ["A", "B"]
+    assert got["start"].tolist() == [a["Date"].iloc[20], b["Date"].iloc[0]]
