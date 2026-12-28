@@ -30,8 +30,6 @@ Distressed Korean firms usually stop trading long before they are delisted. This
 
 The two price results also hold for any suspension of 60 or more trading days, an outcome that does not depend on knowing which firms were later delisted.
 
-![Hazard ratios under two definitions of the event](figures/paper_fig2_hazard_ratios.png)
-
 ---
 
 ## Project Structure
@@ -40,12 +38,10 @@ The two price results also hold for any suspension of 60 or more trading days, a
 survival-analysis-finance/
 ├── notebooks/
 │   ├── 04_paper.ipynb        # The paper: text, Tables 1–6, Figures 1–2
-│   ├── paper_draft.html      # Rendered paper
 │   └── 01–03                 # April 2026 version (superseded)
 ├── src/
 │   ├── data/build_cohort.py  # Year-end panel from KRX lists, prices and DART filings
 │   └── models/panel.py       # Cox models and out-of-sample evaluation
-├── figures/
 └── tests/
 ```
 
